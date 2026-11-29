@@ -5,7 +5,7 @@ function App() {
   // 1. General Configuration State
   const [days, setDays] = useState(7);
   const [maxShifts, setMaxShifts] = useState(5);
-  const [minShifts, setMinShifts] = useState(2);
+  const [minShifts, setMinShifts] = useState(1);
   const [consecutiveRest, setConsecutiveRest] = useState(true);
   const [strategy, setStrategy] = useState('fairness');
   const [currentSeed, setCurrentSeed] = useState(1);
