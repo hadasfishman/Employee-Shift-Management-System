@@ -1,6 +1,6 @@
 # Test Plan: Employee Shift Scheduling Service
 
-Traceability matrix mapping `HLD.md` (`FR1`–`FR8`, `NFR1`–`NFR3`) to test levels, positive/negative cases, explicit test oracles, and automated `pytest` coverage (**69 passing tests**).
+Traceability matrix mapping `HLD.md` (`FR1`–`FR8`, `NFR1`–`NFR3`) to test levels, positive/negative cases, explicit test oracles, and automated `pytest` coverage (**76 passing tests**).
 
 ---
 
@@ -17,7 +17,7 @@ Traceability matrix mapping `HLD.md` (`FR1`–`FR8`, `NFR1`–`NFR3`) to test le
 
 ---
 
-## 2. Integration Tests (`backend/test_schedule_api.py` — 41 Tests)
+## 2. Integration Tests (`backend/test_schedule_api.py` — 48 Tests)
 **Scope:** Real Flask routes via `app.test_client()` + real OR-Tools CP-SAT solver + isolated SQLite DB (`tmp_path` + `monkeypatch`) + fault injection (`monkeypatch` + `caplog`).
 **Oracle Policy:** Verify mathematical invariants on CP-SAT output (never brittle hardcoded schedules).
 

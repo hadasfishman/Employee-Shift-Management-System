@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 DB_NAME = "schedule.db"
 MAX_SHIFT_DURATION_MINUTES = 16 * 60
+MAX_DAYS_HORIZON = 90
 VALID_STRATEGIES = {"fairness", "balance", "continuity"}
 VALID_RANKS = {1, 2, 3}
 
@@ -154,10 +155,22 @@ def generate_schedule():
         return jsonify({"status": "error", "message": "No active shifts selected."}), 400
     if not isinstance(employees_list, list) or not employees_list:
         return jsonify({"status": "error", "message": "Employee list is empty."}), 400
-    if isinstance(days_horizon, bool) or not isinstance(days_horizon, int) or days_horizon <= 0:
-        return jsonify({"status": "error", "message": "days_horizon must be a positive integer."}), 400
-    if min_shifts < 0 or max_shifts < 0 or min_shifts > max_shifts:
-        return jsonify({"status": "error", "message": "Invalid shift quota: min_shifts must be between 0 and max_shifts."}), 400
+    if isinstance(days_horizon, bool) or not isinstance(days_horizon, int) or days_horizon <= 0 or days_horizon > MAX_DAYS_HORIZON:
+        return jsonify({"status": "error", "message": f"days_horizon must be an integer between 1 and {MAX_DAYS_HORIZON}."}), 400
+    if (
+        isinstance(min_shifts, bool)
+        or not isinstance(min_shifts, int)
+        or isinstance(max_shifts, bool)
+        or not isinstance(max_shifts, int)
+        or min_shifts < 0
+        or max_shifts < 0
+        or min_shifts > max_shifts
+    ):
+        return jsonify({"status": "error", "message": "Invalid shift quota: min_shifts and max_shifts must be integers with 0 <= min_shifts <= max_shifts."}), 400
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        return jsonify({"status": "error", "message": "seed must be an integer."}), 400
+    if not isinstance(history_config, dict):
+        return jsonify({"status": "error", "message": "history must be a JSON object."}), 400
     if strategy not in VALID_STRATEGIES:
         return jsonify({"status": "error", "message": "Invalid optimization_strategy. Expected 'fairness', 'balance', or 'continuity'."}), 400
 

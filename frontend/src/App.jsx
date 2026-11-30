@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import * as XLSX from 'xlsx';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://employee-shift-management-system.onrender.com';
+
 function App() {
   // 1. General Configuration State
   const [days, setDays] = useState(7);
@@ -136,7 +138,7 @@ function App() {
     const seedToSend = forcedSeed !== null ? forcedSeed : currentSeed;
 
     try {
-      const response = await fetch('https://employee-shift-management-system.onrender.com/api/schedule', {
+      const response = await fetch(`${API_BASE_URL}/api/schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -154,9 +156,9 @@ function App() {
         }),
       });
 
-      if (!response.ok) throw new Error('Server returned an optimization calculation error.');
-      
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Server returned an optimization calculation error.');
+
       if (data.status === 'success') setSchedule(data.schedule);
       else throw new Error(data.message || 'Failed to calculate schedule.');
     } catch (err) {
@@ -176,7 +178,7 @@ function App() {
   const saveScheduleToDB = async () => {
     if (!schedule) return;
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/save_schedule', {
+      const response = await fetch(`${API_BASE_URL}/api/save_schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ schedule }),

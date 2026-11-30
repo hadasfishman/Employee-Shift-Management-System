@@ -909,3 +909,20 @@ def test_nfr1_scale_smoke_within_time_budget(client):
     assert len(data["schedule"]) == 28
     assert elapsed < 6.5, f"Solve took {elapsed:.2f}s (exceeded 5s budget + overhead)"
 
+
+@pytest.mark.parametrize("override", [
+    {"min_shifts_per_week": None},       # cleared numeric input in UI -> null
+    {"max_shifts_per_employee": None},   # cleared numeric input in UI -> null
+    {"min_shifts_per_week": True},       # boolean must not pass int check
+    {"days_horizon": 91},                # exceeds 90-day upper bound
+    {"days_horizon": 5000},              # huge horizon DoS protection
+    {"seed": "not-an-int"},              # non-integer seed
+    {"history": None},                   # null history object
+])
+def test_nfr2_null_and_upper_bound_inputs_return_400(client, base_payload, override):
+    """Regression: cleared UI numeric inputs (None), huge horizons (>90), bad seed, or null history return 400."""
+    base_payload.update(override)
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+

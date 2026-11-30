@@ -45,11 +45,11 @@ The backend maps the scheduling matrix into a Finite Domain Constraint Programmi
 
 ## Verification & Automated Testing
 
-The backend is verified by a **69-test `pytest` suite** derived from the system specification ([HLD.md](./HLD.md)) and tracked in a full requirement-traceability matrix ([TEST_PLAN.md](./TEST_PLAN.md)).
+The backend is verified by a **76-test `pytest` suite** derived from the system specification ([HLD.md](./HLD.md)) and tracked in a full requirement-traceability matrix ([TEST_PLAN.md](./TEST_PLAN.md)).
 
 ### Test Layers
 - **Unit Tests (`backend/test_time_helpers.py` — 25 tests):** Pure time-parsing, overnight detection, shift-duration limits (`1m–16h`), minute-interval overlap boundaries, and day-index extraction using `@pytest.mark.parametrize` and `pytest.raises`.
-- **Integration, Contract & Scale Tests (`backend/test_schedule_api.py` — 44 tests):**
+- **Integration, Contract & Scale Tests (`backend/test_schedule_api.py` — 51 tests):**
   - Real HTTP requests via Flask `test_client()` against the live OR-Tools CP-SAT solver.
   - **Property / Invariant Oracles** verifying staffing counts, rank rules, same-day non-overlap, night-to-morning rest (`< 12:00`), and multi-week quotas without brittle hardcoded schedules.
   - **DB Isolation & Fault Injection** using `tmp_path`, `monkeypatch`, and `caplog` to test SQLite persistence, overwrite semantics, HTTP `500` error handling, connection cleanup (`finally`), and graceful history-read fallback.
