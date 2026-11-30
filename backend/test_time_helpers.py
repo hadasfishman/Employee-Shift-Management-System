@@ -11,7 +11,7 @@ Run just this file:
 
 from datetime import time
 import pytest
-from app import parse_time, is_overlapping
+from app import parse_time, is_overlapping, shift_duration_minutes
 
 
 def test_parse_time_valid():
@@ -40,5 +40,17 @@ def test_parse_time_invalid(bad_time):
     """Negative test: malformed or out-of-range time strings must raise ValueError."""
     with pytest.raises(ValueError):
         parse_time(bad_time)
+
+
+@pytest.mark.parametrize("start, end, expected_minutes", [
+    ("08:00", "16:00", 8 * 60),    # standard 8h daytime shift
+    ("20:00", "08:00", 12 * 60),   # standard 12h overnight shift
+    ("08:00", "00:00", 16 * 60),   # boundary: max allowed 16h shift
+    ("16:00", "15:00", 23 * 60),   # invalid 23h wrap-around shift
+    ("08:00", "08:00", 0),         # zero-length / identical start & end
+])
+def test_shift_duration_minutes(start, end, expected_minutes):
+    """Verify shift duration calculation for daytime, overnight, boundary, and zero-length shifts."""
+    assert shift_duration_minutes(start, end) == expected_minutes
 
 

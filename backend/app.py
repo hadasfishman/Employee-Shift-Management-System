@@ -12,6 +12,7 @@ CORS(app)
 logger = logging.getLogger(__name__)
 
 DB_NAME = "schedule.db"
+MAX_SHIFT_DURATION_MINUTES = 16 * 60
 
 # Helper function to initialize the database and tables if they do not exist
 def init_db():
@@ -40,6 +41,17 @@ def parse_time(time_str):
 
 def is_overnight_shift(start_str, end_str):
     return parse_time(end_str) < parse_time(start_str)
+
+
+def shift_duration_minutes(start_str, end_str):
+    s, e = parse_time(start_str), parse_time(end_str)
+    s_min = s.hour * 60 + s.minute
+    e_min = e.hour * 60 + e.minute
+    if e_min == s_min:
+        return 0
+    if e_min > s_min:
+        return e_min - s_min
+    return (24 * 60 - s_min) + e_min
 
 
 def _extract_day_number(day_name):
@@ -131,10 +143,13 @@ def generate_schedule():
 
     for shift in active_shifts:
         try:
-            parse_time(shift['start_hour'])
-            parse_time(shift['end_hour'])
+            duration = shift_duration_minutes(shift['start_hour'], shift['end_hour'])
         except (KeyError, TypeError, ValueError):
             return jsonify({"status": "error", "message": "Invalid shift time format. Expected HH:MM."}), 400
+        if duration == 0:
+            return jsonify({"status": "error", "message": "Shift start_hour and end_hour cannot be the same."}), 400
+        if duration > MAX_SHIFT_DURATION_MINUTES:
+            return jsonify({"status": "error", "message": "Shift duration cannot exceed 16 hours."}), 400
 
     model = cp_model.CpModel()
     num_days = days_horizon

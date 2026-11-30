@@ -535,3 +535,46 @@ def test_frontend_default_payload_continuity_invariants(client):
     for name, count in emp_counts.items():
         assert 1 <= count <= 5, f"{name} worked {count} shifts (expected 1..5)"
 
+
+@pytest.mark.parametrize("start_hour, end_hour, expected_msg", [
+    ("16:00", "15:00", "cannot exceed 16 hours"),  # 23h reversed/wrap-around shift
+    ("08:00", "00:01", "cannot exceed 16 hours"),  # boundary: 16h 1m exceeds limit
+    ("08:00", "08:00", "cannot be the same"),      # 0h identical start & end
+])
+def test_invalid_shift_duration_returns_400(client, base_payload, start_hour, end_hour, expected_msg):
+    """Domain validation: zero-length or >16h shifts (e.g. 16:00-15:00) must return HTTP 400."""
+    base_payload["active_shifts"] = [
+        {
+            "name": "BadDuration",
+            "start_hour": start_hour,
+            "end_hour": end_hour,
+            "count": 1,
+            "require_team_lead": False,
+            "require_senior": False,
+        }
+    ]
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 400
+    data = res.get_json()
+    assert data["status"] == "error"
+    assert expected_msg in data["message"]
+
+
+def test_max_allowed_16h_shift_succeeds(client, base_payload):
+    """Boundary check: a shift of exactly 16 hours (08:00-00:00) is accepted."""
+    base_payload["days_horizon"] = 1
+    base_payload["min_shifts_per_week"] = 0
+    base_payload["active_shifts"] = [
+        {
+            "name": "LongShift",
+            "start_hour": "08:00",
+            "end_hour": "00:00",
+            "count": 1,
+            "require_team_lead": False,
+            "require_senior": False,
+        }
+    ]
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 200
+    assert res.get_json()["status"] == "success"
+
