@@ -11,7 +11,13 @@ Run just this file:
 
 from datetime import time
 import pytest
-from app import parse_time, is_overlapping, shift_duration_minutes
+from app import (
+    parse_time,
+    is_overlapping,
+    is_overnight_shift,
+    shift_duration_minutes,
+    _extract_day_number,
+)
 
 
 def test_parse_time_valid():
@@ -52,5 +58,29 @@ def test_parse_time_invalid(bad_time):
 def test_shift_duration_minutes(start, end, expected_minutes):
     """Verify shift duration calculation for daytime, overnight, boundary, and zero-length shifts."""
     assert shift_duration_minutes(start, end) == expected_minutes
+
+
+@pytest.mark.parametrize("start, end, expected", [
+    ("20:00", "08:00", True),    # standard overnight
+    ("08:00", "20:00", False),   # standard daytime
+    ("00:00", "08:00", False),   # starts at midnight (same day)
+    ("23:59", "00:00", True),    # crosses midnight by 1 minute
+    ("08:00", "08:00", False),   # identical start and end
+])
+def test_is_overnight_shift(start, end, expected):
+    """FR4 unit test: overnight shift detection depends strictly on end < start."""
+    assert is_overnight_shift(start, end) is expected
+
+
+@pytest.mark.parametrize("day_name, expected", [
+    ("יום 7", 7),
+    ("Day 14", 14),
+    ("", 0),
+    (None, 0),
+    ("Sunday", 0),
+])
+def test_extract_day_number(day_name, expected):
+    """FR5 unit test: extract numeric day index safely from Hebrew, English, or empty strings."""
+    assert _extract_day_number(day_name) == expected
 
 

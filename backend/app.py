@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 
 DB_NAME = "schedule.db"
 MAX_SHIFT_DURATION_MINUTES = 16 * 60
+VALID_STRATEGIES = {"fairness", "balance", "continuity"}
+VALID_RANKS = {1, 2, 3}
 
 # Helper function to initialize the database and tables if they do not exist
 def init_db():
@@ -85,8 +87,24 @@ def save_schedule():
 
     final_schedule = content.get('schedule', [])
 
-    if not final_schedule:
+    if not isinstance(final_schedule, list) or not final_schedule:
         return jsonify({"status": "error", "message": "Empty schedule received."}), 400
+
+    for item in final_schedule:
+        if not isinstance(item, dict):
+            return jsonify({"status": "error", "message": "Invalid schedule item format."}), 400
+        staff = item.get('Staff', [])
+        if not isinstance(staff, list):
+            return jsonify({"status": "error", "message": "Invalid Staff list format."}), 400
+        for person in staff:
+            if (
+                not isinstance(person, dict)
+                or not isinstance(person.get('name'), str)
+                or not person['name'].strip()
+                or isinstance(person.get('rank'), bool)
+                or not isinstance(person.get('rank'), int)
+            ):
+                return jsonify({"status": "error", "message": "Each staff entry must include valid 'name' and integer 'rank'."}), 400
 
     conn = None
     try:
@@ -132,16 +150,33 @@ def generate_schedule():
     employees_list = content.get('employees_list', [])
     history_config = content.get('history', {})
 
-    if not active_shifts:
+    if not isinstance(active_shifts, list) or not active_shifts:
         return jsonify({"status": "error", "message": "No active shifts selected."}), 400
-    if not employees_list:
+    if not isinstance(employees_list, list) or not employees_list:
         return jsonify({"status": "error", "message": "Employee list is empty."}), 400
     if isinstance(days_horizon, bool) or not isinstance(days_horizon, int) or days_horizon <= 0:
         return jsonify({"status": "error", "message": "days_horizon must be a positive integer."}), 400
     if min_shifts < 0 or max_shifts < 0 or min_shifts > max_shifts:
         return jsonify({"status": "error", "message": "Invalid shift quota: min_shifts must be between 0 and max_shifts."}), 400
+    if strategy not in VALID_STRATEGIES:
+        return jsonify({"status": "error", "message": "Invalid optimization_strategy. Expected 'fairness', 'balance', or 'continuity'."}), 400
+
+    for emp in employees_list:
+        if (
+            not isinstance(emp, dict)
+            or not isinstance(emp.get('name'), str)
+            or not emp['name'].strip()
+            or isinstance(emp.get('rank'), bool)
+            or emp.get('rank') not in VALID_RANKS
+        ):
+            return jsonify({"status": "error", "message": "Each employee must include a non-empty 'name' and valid 'rank' (1, 2, or 3)."}), 400
 
     for shift in active_shifts:
+        if not isinstance(shift, dict):
+            return jsonify({"status": "error", "message": "Invalid shift object."}), 400
+        shift_count = shift.get('count', 1)
+        if isinstance(shift_count, bool) or not isinstance(shift_count, int) or shift_count <= 0:
+            return jsonify({"status": "error", "message": "Shift count must be a positive integer."}), 400
         try:
             duration = shift_duration_minutes(shift['start_hour'], shift['end_hour'])
         except (KeyError, TypeError, ValueError):
@@ -310,6 +345,7 @@ def generate_schedule():
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = 5.0
     solver.parameters.random_seed = seed
+    solver.parameters.num_search_workers = 1
     
     status = solver.Solve(model)
 

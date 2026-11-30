@@ -12,6 +12,7 @@ Run just this file:
 """
 
 import sqlite3
+import time
 import pytest
 import app as app_module
 from app import app
@@ -577,4 +578,334 @@ def test_max_allowed_16h_shift_succeeds(client, base_payload):
     res = client.post("/api/schedule", json=base_payload)
     assert res.status_code == 200
     assert res.get_json()["status"] == "success"
+
+
+# ---------------------------------------------------------------------------
+# Test Plan Gap Coverage (FR1-FR8, NFR1-NFR2)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("override", [
+    {"active_shifts": []},
+    {"days_horizon": True},
+])
+def test_fr1_empty_shifts_and_bool_horizon_return_400(client, base_payload, override):
+    """FR1 negative: empty active_shifts and boolean days_horizon must return HTTP 400."""
+    base_payload.update(override)
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+
+
+def test_fr2_infeasible_without_senior(client, base_payload):
+    """FR2 negative: night shift requires senior (rank >= 2), so rank-1-only roster must fail."""
+    base_payload["active_shifts"] = [
+        {
+            "name": "Night",
+            "start_hour": "22:00",
+            "end_hour": "06:00",
+            "count": 1,
+            "require_team_lead": False,
+            "require_senior": True,
+        }
+    ]
+    base_payload["employees_list"] = [
+        {"name": "J1", "rank": 1},
+        {"name": "J2", "rank": 1},
+    ]
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["status"] == "error"
+    assert "No feasible solution" in data["message"]
+
+
+@pytest.mark.parametrize("bad_count", [0, -1])
+def test_fr2_invalid_shift_count_returns_400(client, base_payload, bad_count):
+    """FR2/NFR2 negative: shift count <= 0 must be rejected with HTTP 400."""
+    base_payload["active_shifts"][0]["count"] = bad_count
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+
+
+def test_fr2_employee_missing_rank_returns_400(client, base_payload):
+    """FR2/NFR2 negative: employee entry missing 'rank' must return HTTP 400, not 500 KeyError."""
+    base_payload["employees_list"] = [{"name": "Ghost"}]
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+
+
+@pytest.mark.parametrize("s2_start, s2_end, expect_success", [
+    ("12:00", "20:00", False),  # overlaps 08:00-16:00 -> infeasible for 1 employee
+    ("16:00", "20:00", True),   # back-to-back boundary -> feasible for 1 employee
+])
+def test_fr3_same_day_overlap_enforced_in_api(client, s2_start, s2_end, expect_success):
+    """FR3 integration: CP-SAT prevents same-day overlapping shifts but allows back-to-back shifts."""
+    payload = {
+        "days_horizon": 1,
+        "max_shifts_per_employee": 2,
+        "min_shifts_per_week": 0,
+        "optimization_strategy": "fairness",
+        "seed": 1,
+        "history": {"use_db": False},
+        "active_shifts": [
+            {"name": "S1", "start_hour": "08:00", "end_hour": "16:00", "count": 1},
+            {"name": "S2", "start_hour": s2_start, "end_hour": s2_end, "count": 1},
+        ],
+        "employees_list": [{"name": "Alice", "rank": 3}],
+    }
+    res = client.post("/api/schedule", json=payload)
+    assert res.status_code == 200
+    expected_status = "success" if expect_success else "error"
+    assert res.get_json()["status"] == expected_status
+
+
+@pytest.mark.parametrize("next_start, next_end, expect_success", [
+    ("11:59", "19:00", False),  # < 12:00 -> blocked after overnight shift
+    ("12:00", "20:00", True),   # == 12:00 -> NOT blocked after overnight shift
+])
+def test_fr4_overnight_rest_noon_boundary(client, next_start, next_end, expect_success):
+    """FR4 boundary: overnight shift blocks next-day shifts starting at 11:59, but allows 12:00."""
+    payload = {
+        "days_horizon": 2,
+        "max_shifts_per_employee": 4,
+        "min_shifts_per_week": 0,
+        "optimization_strategy": "fairness",
+        "seed": 1,
+        "history": {"use_db": False},
+        "active_shifts": [
+            {"name": "Night", "start_hour": "22:00", "end_hour": "06:00", "count": 1},
+            {"name": "Midday", "start_hour": next_start, "end_hour": next_end, "count": 1},
+        ],
+        "employees_list": [{"name": "Alice", "rank": 3}],
+    }
+    res = client.post("/api/schedule", json=payload)
+    assert res.status_code == 200
+    expected_status = "success" if expect_success else "error"
+    assert res.get_json()["status"] == expected_status
+
+
+def test_fr5_manual_last_night_worker_case_and_whitespace(client):
+    """FR5 integration: manual_last_night_worker blocks Day 1 morning case-insensitively with trimming."""
+    payload = {
+        "days_horizon": 1,
+        "max_shifts_per_employee": 2,
+        "min_shifts_per_week": 0,
+        "optimization_strategy": "fairness",
+        "seed": 1,
+        "history": {"use_db": False, "manual_last_night_worker": "  alice  "},
+        "active_shifts": [
+            {"name": "Morning", "start_hour": "08:00", "end_hour": "16:00", "count": 1},
+        ],
+        "employees_list": [{"name": "Alice", "rank": 3}],
+    }
+    res = client.post("/api/schedule", json=payload)
+    assert res.status_code == 200
+    assert res.get_json()["status"] == "error"
+
+
+def test_fr5_empty_db_history_does_not_block_day1_morning(client, monkeypatch, tmp_path):
+    """FR5 boundary: an empty past_schedules table must not block Day 1 morning shifts."""
+    temp_db = str(tmp_path / "empty_history.db")
+    monkeypatch.setattr(app_module, "DB_NAME", temp_db)
+    app_module.init_db()
+
+    payload = {
+        "days_horizon": 1,
+        "max_shifts_per_employee": 2,
+        "min_shifts_per_week": 0,
+        "optimization_strategy": "fairness",
+        "seed": 1,
+        "history": {"use_db": True},
+        "active_shifts": [
+            {"name": "Morning", "start_hour": "08:00", "end_hour": "16:00", "count": 1},
+        ],
+        "employees_list": [{"name": "Alice", "rank": 3}],
+    }
+    res = client.post("/api/schedule", json=payload)
+    assert res.status_code == 200
+    assert res.get_json()["status"] == "success"
+
+
+def test_fr7_continuity_strategy_prefers_consecutive_same_shift(client):
+    """FR7 soft constraint: 'continuity' assigns the same worker on consecutive days for +50 bonus."""
+    payload = {
+        "days_horizon": 2,
+        "max_shifts_per_employee": 2,
+        "min_shifts_per_week": 0,
+        "optimization_strategy": "continuity",
+        "seed": 1,
+        "history": {"use_db": False},
+        "active_shifts": [
+            {"name": "Day", "start_hour": "08:00", "end_hour": "16:00", "count": 1},
+        ],
+        "employees_list": [
+            {"name": "E1", "rank": 1},
+            {"name": "E2", "rank": 1},
+        ],
+    }
+    res = client.post("/api/schedule", json=payload)
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["status"] == "success"
+    day1_worker = data["schedule"][0]["Staff"][0]["name"]
+    day2_worker = data["schedule"][1]["Staff"][0]["name"]
+    assert day1_worker == day2_worker
+
+
+def test_fr7_rank_conservation_avoids_team_lead_on_non_lead_shift(client):
+    """FR7 soft constraint: when a shift does not require a Team Lead, solver prefers Junior over Lead."""
+    payload = {
+        "days_horizon": 1,
+        "max_shifts_per_employee": 1,
+        "min_shifts_per_week": 0,
+        "optimization_strategy": "continuity",
+        "seed": 1,
+        "history": {"use_db": False},
+        "active_shifts": [
+            {
+                "name": "General",
+                "start_hour": "08:00",
+                "end_hour": "16:00",
+                "count": 1,
+                "require_team_lead": False,
+                "require_senior": False,
+            }
+        ],
+        "employees_list": [
+            {"name": "Lead", "rank": 3},
+            {"name": "Junior", "rank": 1},
+        ],
+    }
+    res = client.post("/api/schedule", json=payload)
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["status"] == "success"
+    assert data["schedule"][0]["Staff"][0]["name"] == "Junior"
+
+
+def test_fr7_unknown_optimization_strategy_returns_400(client, base_payload):
+    """FR7/NFR2 negative: unsupported optimization_strategy must return HTTP 400, not silently no-op."""
+    base_payload["optimization_strategy"] = "unknown_mode"
+    res = client.post("/api/schedule", json=base_payload)
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+
+
+def test_fr8_save_schedule_overwrites_previous_history(client, monkeypatch, tmp_path):
+    """FR8 integration: saving a new schedule replaces all prior rows in past_schedules."""
+    temp_db = str(tmp_path / "overwrite.db")
+    monkeypatch.setattr(app_module, "DB_NAME", temp_db)
+    app_module.init_db()
+
+    first = {
+        "schedule": [
+            {"Day": "יום 1", "ShiftName": "Night", "Hours": "22:00 - 06:00", "Staff": [{"name": "Alice", "rank": 3}]}
+        ]
+    }
+    second = {
+        "schedule": [
+            {"Day": "יום 1", "ShiftName": "Night", "Hours": "22:00 - 06:00", "Staff": [{"name": "Bob", "rank": 2}]}
+        ]
+    }
+    assert client.post("/api/save_schedule", json=first).status_code == 200
+    assert client.post("/api/save_schedule", json=second).status_code == 200
+
+    conn = sqlite3.connect(temp_db)
+    rows = conn.execute("SELECT employee_name FROM past_schedules").fetchall()
+    conn.close()
+    assert rows == [("Bob",)]
+
+
+def test_fr8_save_schedule_empty_list_returns_400(client):
+    """FR8 negative: saving an empty schedule returns HTTP 400."""
+    res = client.post("/api/save_schedule", json={"schedule": []})
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+
+
+def test_fr8_save_schedule_malformed_staff_returns_400(client, monkeypatch, tmp_path):
+    """FR8/NFR2 negative: staff object missing 'rank' must return HTTP 400, not 500 KeyError."""
+    temp_db = str(tmp_path / "malformed_staff.db")
+    monkeypatch.setattr(app_module, "DB_NAME", temp_db)
+    app_module.init_db()
+
+    payload = {
+        "schedule": [
+            {"Day": "יום 1", "ShiftName": "Day", "Hours": "08:00 - 16:00", "Staff": [{"name": "Alice"}]}
+        ]
+    }
+    res = client.post("/api/save_schedule", json=payload)
+    assert res.status_code == 400
+    assert res.get_json()["status"] == "error"
+
+
+def test_nfr2_save_schedule_closes_connection_on_write_error(client, monkeypatch):
+    """NFR2 fault injection: DB connection must still be closed in finally when INSERT fails."""
+    class FakeCursor:
+        def execute(self, sql, *args):
+            if "INSERT" in sql:
+                raise sqlite3.OperationalError("write failed")
+
+    class FakeConn:
+        def __init__(self):
+            self.closed = False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    fake_conn = FakeConn()
+    monkeypatch.setattr(app_module.sqlite3, "connect", lambda *a, **kw: fake_conn)
+
+    payload = {
+        "schedule": [
+            {"Day": "יום 1", "ShiftName": "Day", "Hours": "08:00 - 16:00", "Staff": [{"name": "Alice", "rank": 3}]}
+        ]
+    }
+    res = client.post("/api/save_schedule", json=payload)
+    assert res.status_code == 500
+    assert fake_conn.closed is True
+
+
+def test_nfr1_same_seed_is_deterministic(client, base_payload):
+    """NFR1 determinism: identical requests with the same seed return identical schedules."""
+    base_payload["seed"] = 42
+    res1 = client.post("/api/schedule", json=base_payload)
+    res2 = client.post("/api/schedule", json=base_payload)
+    assert res1.status_code == 200 and res2.status_code == 200
+    assert res1.get_json()["schedule"] == res2.get_json()["schedule"]
+
+
+def test_nfr1_scale_smoke_within_time_budget(client):
+    """NFR1 non-functional: 30 employees x 14 days x 2 shifts solves within the 5s solver budget."""
+    employees = [{"name": f"Emp{i}", "rank": (i % 3) + 1} for i in range(30)]
+    payload = {
+        "days_horizon": 14,
+        "max_shifts_per_employee": 5,
+        "min_shifts_per_week": 1,
+        "optimization_strategy": "fairness",
+        "seed": 1,
+        "history": {"use_db": False},
+        "active_shifts": [
+            {"name": "Day", "start_hour": "08:00", "end_hour": "20:00", "count": 4, "require_team_lead": True},
+            {"name": "Night", "start_hour": "20:00", "end_hour": "08:00", "count": 2, "require_senior": True},
+        ],
+        "employees_list": employees,
+    }
+    t0 = time.monotonic()
+    res = client.post("/api/schedule", json=payload)
+    elapsed = time.monotonic() - t0
+
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["status"] == "success"
+    assert len(data["schedule"]) == 28
+    assert elapsed < 6.5, f"Solve took {elapsed:.2f}s (exceeded 5s budget + overhead)"
 
